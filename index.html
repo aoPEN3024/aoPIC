@@ -473,9 +473,11 @@ body.board-editor-open .field-bottom-nav{visibility:hidden;pointer-events:none}
         <button id="photoErrors" type="button">送信できなかった写真</button>
       </div>
       <div id="filterModeTabs">
+        <button class="fmode" data-mode="kouji">工事で絞る</button>
         <button class="fmode active" data-mode="koushu">工種で絞る</button>
         <button class="fmode" data-mode="date">日付で絞る</button>
       </div>
+      <div id="koujiChips" class="filter-chips" style="display:none"></div>
       <div id="koushuChips" class="filter-chips"></div>
       <div id="dateFilter" style="display:none">
         <div class="date-range"><input type="date" id="dateFrom"><span>〜</span><input type="date" id="dateTo"><button id="dateClear" class="dchip-clear">クリア</button></div>
@@ -1617,7 +1619,7 @@ function showFlash(m,duration=1300){const e=document.getElementById('flashMsg');
 function updateCount(){document.getElementById('countBadge').textContent=photos.length+'枚'}
 
 // ════════ GALLERY ════════
-let filterMode='koushu',dateFrom='',dateTo='',syncFilter='all';
+let filterMode='koushu',filterKouji='all',dateFrom='',dateTo='',syncFilter='all';
 const photoSyncStates=new Map();
 const SYNC_STATUS_META={
   pending:{label:'送信待ち',className:'pending'},paused:{label:'一時停止中',className:'paused'},
@@ -1638,9 +1640,13 @@ function syncStatusText(state){
   return reason&&state.status!=='synced'?`${label}（${reason}）`:label;
 }
 function getFilteredPhotos(){
-  let list=filterMode==='koushu'
-    ?(filterKoushu==='all'?photos:photos.filter(p=>p.koushu===filterKoushu))
-    :photos.filter(p=>{const d=p.date.slice(0,10);if(dateFrom&&d<dateFrom)return false;if(dateTo&&d>dateTo)return false;return true});
+  let list;
+  if(filterMode==='kouji'){
+    list=filterKouji==='all'?photos:filterKouji==='__unassigned__'
+      ?photos.filter(p=>!p.koujiId||!findKouji(p.koujiId))
+      :photos.filter(p=>p.koujiId===filterKouji);
+  }else if(filterMode==='koushu')list=filterKoushu==='all'?photos:photos.filter(p=>p.koushu===filterKoushu);
+  else list=photos.filter(p=>{const d=p.date.slice(0,10);if(dateFrom&&d<dateFrom)return false;if(dateTo&&d>dateTo)return false;return true});
   if(syncFilter==='pending')list=list.filter(p=>pendingSyncState(photoSyncState(p)));
   if(syncFilter==='error')list=list.filter(p=>photoSyncState(p)?.status==='error');
   return list;
@@ -1650,8 +1656,17 @@ function fmtDay(d){const[y,m,da]=d.split('-');return`${+m}/${+da}`}
 function syncDateInputs(){document.getElementById('dateFrom').value=dateFrom;document.getElementById('dateTo').value=dateTo}
 function renderFilterBar(){
   document.querySelectorAll('.fmode').forEach(b=>b.classList.toggle('active',b.dataset.mode===filterMode));
+  document.getElementById('koujiChips').style.display=filterMode==='kouji'?'flex':'none';
   document.getElementById('koushuChips').style.display=filterMode==='koushu'?'flex':'none';
   document.getElementById('dateFilter').style.display=filterMode==='date'?'block':'none';
+  const pc=document.getElementById('koujiChips');pc.innerHTML='';
+  pc.appendChild(chip('すべて',filterKouji==='all',()=>{filterKouji='all';renderGallery()}));
+  masters.forEach(k=>{
+    const count=photos.filter(p=>p.koujiId===k.id).length;
+    if(count)pc.appendChild(chip(`${k.name} (${count})`,filterKouji===k.id,()=>{filterKouji=k.id;renderGallery()}));
+  });
+  const unassigned=photos.filter(p=>!p.koujiId||!findKouji(p.koujiId)).length;
+  if(unassigned)pc.appendChild(chip(`未割当 (${unassigned})`,filterKouji==='__unassigned__',()=>{filterKouji='__unassigned__';renderGallery()}));
   const kc=document.getElementById('koushuChips');kc.innerHTML='';
   kc.appendChild(chip('すべて',filterKoushu==='all',()=>{filterKoushu='all';renderGallery()}));
   [...new Set(photos.map(p=>p.koushu).filter(Boolean))].forEach(k=>kc.appendChild(chip(k,filterKoushu===k,()=>{filterKoushu=k;renderGallery()})));
@@ -1710,7 +1725,7 @@ document.getElementById('photoToday').addEventListener('click',()=>{
   const today=new Date(),value=`${today.getFullYear()}-${pad(today.getMonth()+1)}-${pad(today.getDate())}`;
   syncFilter='all';filterMode='date';dateFrom=value;dateTo=value;setGalleryActionMessage();renderGallery();
 });
-document.getElementById('photoAll').addEventListener('click',()=>{syncFilter='all';filterMode='koushu';filterKoushu='all';dateFrom='';dateTo='';setGalleryActionMessage();renderGallery()});
+document.getElementById('photoAll').addEventListener('click',()=>{syncFilter='all';filterMode='kouji';filterKouji='all';filterKoushu='all';dateFrom='';dateTo='';setGalleryActionMessage();renderGallery()});
 document.getElementById('gallerySelectMode').addEventListener('click',()=>{gallerySelectMode=!gallerySelectMode;if(!gallerySelectMode)gallerySelectedIds.clear();renderGallery()});
 document.getElementById('gallerySelectAll').addEventListener('click',()=>{getFilteredPhotos().forEach(p=>gallerySelectedIds.add(p.id));renderGallery()});
 document.getElementById('gallerySelectClear').addEventListener('click',()=>{gallerySelectedIds.clear();renderGallery()});
