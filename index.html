@@ -1647,13 +1647,11 @@ function syncStatusText(state){
   return reason&&state.status!=='synced'?`${label}（${reason}）`:label;
 }
 function getFilteredPhotos(){
-  let list;
-  if(filterMode==='kouji'){
-    list=filterKouji==='all'?photos:filterKouji==='__unassigned__'
-      ?photos.filter(p=>!p.koujiId||!findKouji(p.koujiId))
-      :photos.filter(p=>p.koujiId===filterKouji);
-  }else if(filterMode==='koushu')list=filterKoushu==='all'?photos:photos.filter(p=>p.koushu===filterKoushu);
-  else list=photos.filter(p=>{const d=p.date.slice(0,10);if(dateFrom&&d<dateFrom)return false;if(dateTo&&d>dateTo)return false;return true});
+  let list=filterKouji==='all'?photos:filterKouji==='__unassigned__'
+    ?photos.filter(p=>!p.koujiId||!findKouji(p.koujiId))
+    :photos.filter(p=>p.koujiId===filterKouji);
+  if(filterMode==='koushu'&&filterKoushu!=='all')list=list.filter(p=>p.koushu===filterKoushu);
+  else if(filterMode==='date')list=list.filter(p=>{const d=p.date.slice(0,10);if(dateFrom&&d<dateFrom)return false;if(dateTo&&d>dateTo)return false;return true});
   if(syncFilter==='pending')list=list.filter(p=>pendingSyncState(photoSyncState(p)));
   if(syncFilter==='error')list=list.filter(p=>photoSyncState(p)?.status==='error');
   return list;
@@ -1663,6 +1661,10 @@ function fmtDay(d){const[y,m,da]=d.split('-');return`${+m}/${+da}`}
 function syncDateInputs(){document.getElementById('dateFrom').value=dateFrom;document.getElementById('dateTo').value=dateTo}
 function renderFilterBar(){
   document.querySelectorAll('.fmode').forEach(b=>b.classList.toggle('active',b.dataset.mode===filterMode));
+  const selectedProject=filterKouji==='__unassigned__'?{name:'未割当'}:findKouji(filterKouji);
+  const projectModeButton=document.querySelector('.fmode[data-mode="kouji"]');
+  projectModeButton.textContent=selectedProject?`工事：${selectedProject.name}`:'工事で絞る';
+  projectModeButton.setAttribute('aria-label',selectedProject?`選択中の工事 ${selectedProject.name}。工事を変更`:'工事で絞る');
   document.getElementById('koujiChips').style.display=filterMode==='kouji'?'flex':'none';
   document.getElementById('koushuChips').style.display=filterMode==='koushu'?'flex':'none';
   document.getElementById('dateFilter').style.display=filterMode==='date'?'block':'none';
