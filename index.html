@@ -813,12 +813,15 @@ const DB_NAME='KoujiPhoto',DB_VER=1,STORE='photos';let db;
 const DB_OPEN_RETRY_DELAYS=[0,300,1200];
 function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
 function openDBOnce(){return new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,DB_VER);r.onupgradeneeded=e=>{const d=e.target.result;if(!d.objectStoreNames.contains(STORE)){d.createObjectStore(STORE,{keyPath:'id',autoIncrement:true})}};r.onsuccess=e=>{db=e.target.result;db.onversionchange=()=>db.close();res(db)};r.onerror=()=>rej(r.error||new Error('indexeddb_open_failed'));r.onblocked=()=>rej(new Error('indexeddb_open_blocked'))})}
-function isRetryableDBOpenError(error){return ['UnknownError','InvalidStateError','AbortError'].includes(error?.name)||/internal error.*indexed database|indexeddb_open_(?:failed|blocked)/i.test(error?.message||'')}
-async function openDB(){let lastError;for(const delay of DB_OPEN_RETRY_DELAYS){if(delay)await wait(delay);try{return await openDBOnce()}catch(error){lastError=error;if(!isRetryableDBOpenError(error))break}}const safeError=new Error('写真の保存領域を開けませんでした');safeError.code='IDB_OPEN_FAILED';safeError.cause=lastError;throw safeError}
+function isRetryableDBError(error){return ['UnknownError','InvalidStateError','AbortError','TransactionInactiveError'].includes(error?.name)||/internal error.*indexed database|indexeddb_(?:open|read)_(?:failed|blocked)/i.test(error?.message||'')}
+async function openDB(){let lastError;for(const delay of DB_OPEN_RETRY_DELAYS){if(delay)await wait(delay);try{return await openDBOnce()}catch(error){lastError=error;if(!isRetryableDBError(error))break}}const safeError=new Error('写真の保存領域を開けませんでした');safeError.code='IDB_OPEN_FAILED';safeError.cause=lastError;throw safeError}
 function dbAdd(p){return new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite');const r=t.objectStore(STORE).add(p);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 function dbPut(p){return new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite');const r=t.objectStore(STORE).put(p);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
 function dbPutMany(items){return new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite'),s=t.objectStore(STORE);items.forEach(item=>s.put(item));t.oncomplete=()=>res();t.onabort=()=>rej(t.error||new Error('写真情報を保存できませんでした'));t.onerror=()=>rej(t.error||new Error('写真情報を保存できませんでした'))})}
-function dbGetAll(){return new Promise((res,rej)=>{const t=db.transaction(STORE,'readonly');const r=t.objectStore(STORE).getAll();r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+// getAll()は全写真データを一度に複製するため、iPhoneでは保存枚数が増えると
+// IndexedDBサーバーが失敗する。カーソルで1件ずつ受け取り、読込み時のピークを抑える。
+function dbGetAllOnce(){return new Promise((res,rej)=>{const items=[];let t,r;try{t=db.transaction(STORE,'readonly');r=t.objectStore(STORE).openCursor()}catch(error){rej(error);return}r.onsuccess=()=>{const cursor=r.result;if(!cursor){res(items);return}items.push(cursor.value);cursor.continue()};r.onerror=()=>rej(r.error||new Error('indexeddb_read_failed'));t.onabort=()=>rej(t.error||new Error('indexeddb_read_failed'))})}
+async function dbGetAll(){let lastError;for(const delay of DB_OPEN_RETRY_DELAYS){if(delay)await wait(delay);try{return await dbGetAllOnce()}catch(error){lastError=error;if(!isRetryableDBError(error))break;try{db?.close()}catch(_){}db=null;try{await openDB()}catch(openError){lastError=openError}}}const safeError=new Error('保存済み写真を読み込めませんでした');safeError.code='IDB_READ_FAILED';safeError.cause=lastError;throw safeError}
 function dbDelete(id){return new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite');const r=t.objectStore(STORE).delete(id);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
 function dbClear(){return new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite');const r=t.objectStore(STORE).clear();r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
 
@@ -2515,8 +2518,9 @@ async function init(){
 }
 init().catch(e=>{
   const loading=document.getElementById('loading');
-  if(e?.code==='IDB_OPEN_FAILED'){
-    loading.innerHTML='<div style="max-width:360px;padding:20px;text-align:left"><p style="color:#d9534f;font-weight:700">写真の保存領域を開けませんでした。</p><p>aoPICを完全に終了し、iPhoneを再起動してから、同じホーム画面のアイコンで開き直してください。</p><p style="font-size:.9rem">写真を守るため、aoPICの削除やWebサイトデータの消去はしないでください。</p><button id="startupRetry" class="btn-primary" type="button">もう一度開く</button></div>';
+  if(e?.code==='IDB_OPEN_FAILED'||e?.code==='IDB_READ_FAILED'){
+    const title=e.code==='IDB_READ_FAILED'?'保存済み写真を読み込めませんでした。':'写真の保存領域を開けませんでした。';
+    loading.innerHTML='<div style="max-width:360px;padding:20px;text-align:left"><p style="color:#d9534f;font-weight:700">'+title+'</p><p>aoPICを完全に終了し、iPhoneを再起動してから、同じホーム画面のアイコンで開き直してください。</p><p style="font-size:.9rem">写真を守るため、aoPICの削除やWebサイトデータの消去はしないでください。</p><button id="startupRetry" class="btn-primary" type="button">もう一度開く</button></div>';
     document.getElementById('startupRetry').addEventListener('click',()=>location.reload());
     return;
   }

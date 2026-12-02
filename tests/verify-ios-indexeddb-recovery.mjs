@@ -5,13 +5,17 @@ import vm from "node:vm";
 const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 assert.match(html, /DB_OPEN_RETRY_DELAYS=\[0,300,1200\]/);
-assert.match(html, /function isRetryableDBOpenError\(/);
+assert.match(html, /function isRetryableDBError\(/);
 assert.match(html, /safeError\.code='IDB_OPEN_FAILED'/);
+assert.match(html, /openCursor\(\)/);
+assert.doesNotMatch(html, /objectStore\(STORE\)\.getAll\(\)/);
+assert.match(html, /safeError\.code='IDB_READ_FAILED'/);
+assert.match(html, /保存済み写真を読み込めませんでした/);
 assert.match(html, /写真を守るため、aoPICの削除やWebサイトデータの消去はしないでください/);
 assert.match(html, /id="startupRetry"/);
 assert.doesNotMatch(html, /起動エラー:\s*'\+e\.message/);
 
-const dbCode = html.slice(html.indexOf("const DB_NAME="), html.indexOf("function dbAdd("));
+const dbCode = html.slice(html.indexOf("const DB_NAME="), html.indexOf("const UUID_RE="));
 
 async function exerciseOpenDB(failuresBeforeSuccess) {
   let attempts = 0;
@@ -50,6 +54,39 @@ assert.equal(typeof recovered.opened.close, "function");
 await assert.rejects(
   () => exerciseOpenDB(3),
   error => error.code === "IDB_OPEN_FAILED" && error.message === "写真の保存領域を開けませんでした",
+);
+
+const cursorValues = [{ id: 1 }, { id: 2 }, { id: 3 }];
+const cursorContext = { setTimeout: callback => callback(), indexedDB: { open() {} } };
+vm.runInNewContext(
+  `${dbCode};globalThis.testDbGetAll=dbGetAll;globalThis.setTestDb=value=>{db=value}`,
+  cursorContext,
+);
+cursorContext.setTestDb({
+  transaction() {
+    return {
+      objectStore() {
+        return {
+          openCursor() {
+            const request = {};
+            let index = 0;
+            const advance = () => queueMicrotask(() => {
+              request.result = index < cursorValues.length
+                ? { value: cursorValues[index++], continue: advance }
+                : null;
+              request.onsuccess();
+            });
+            advance();
+            return request;
+          },
+        };
+      },
+    };
+  },
+});
+assert.deepEqual(
+  JSON.parse(JSON.stringify(await cursorContext.testDbGetAll())),
+  cursorValues,
 );
 
 console.log("iOS IndexedDB startup recovery: OK");
