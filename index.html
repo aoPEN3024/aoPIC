@@ -185,6 +185,11 @@ button[aria-busy="true"]::after{content:"";display:inline-block;width:.8em;heigh
 .gallery-selection-bar button{padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--text);font-size:12px;font-weight:600}
 .gallery-selection-bar #galleryBulkEdit{background:var(--accent);border-color:var(--accent);color:#fff}
 #gallerySelectedCount{margin-left:auto;color:var(--text2);font-size:12px;font-weight:600}
+.gallery-pager{display:flex;align-items:center;justify-content:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface);flex-shrink:0}
+.gallery-pager[hidden]{display:none}
+.gallery-pager button{min-width:76px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--text);font-size:12px;font-weight:600}
+.gallery-pager button:disabled{opacity:.42}
+#galleryPageStatus{min-width:112px;color:var(--text2);font-size:12px;font-weight:600;text-align:center}
 #galleryActionMessage{min-height:0;margin:0;padding:0 12px;background:var(--surface);color:var(--accent2);font-size:12px;font-weight:600;line-height:1.55;white-space:pre-wrap}
 #galleryActionMessage:not(:empty){padding-top:8px;padding-bottom:8px;border-bottom:1px solid var(--border)}
 #galleryActionMessage.error{color:var(--danger)}
@@ -496,6 +501,11 @@ body.board-editor-open .field-bottom-nav{visibility:hidden;pointer-events:none}
       <span id="gallerySelectedCount" hidden>選択中 0枚</span>
     </div>
     <p id="galleryActionMessage" role="status" aria-live="polite"></p>
+    <div id="galleryPager" class="gallery-pager" aria-label="写真一覧のページ" hidden>
+      <button id="galleryPrevPage" type="button">← 前の20枚</button>
+      <span id="galleryPageStatus" aria-live="polite"></span>
+      <button id="galleryNextPage" type="button">次の20枚 →</button>
+    </div>
     <div id="photoGrid"></div>
   </div>
 
@@ -878,6 +888,7 @@ let stream=null,facingMode='environment',cameraZoomApplyTimer=0;
 let boardData={koujiId:'',koujimei:'',koushu:'',shubetsu:'',saibetsu:'',sokuten:'',tekiyo:'',contractor:''};
 let photos=[],filterKoushu='all',detailId=null,detailList=[];
 let gallerySelectMode=false,gallerySelectedIds=new Set();
+const GALLERY_PAGE_SIZE=20;let galleryPage=0;
 const PHOTO_SCHEMA_VERSION=2;
 const BOARD_SNAPSHOT_FIELDS=['koujimei','contractor','koushu','shubetsu','saibetsu','sokuten','tekiyo'];
 
@@ -1669,23 +1680,36 @@ function renderFilterBar(){
   document.getElementById('koushuChips').style.display=filterMode==='koushu'?'flex':'none';
   document.getElementById('dateFilter').style.display=filterMode==='date'?'block':'none';
   const pc=document.getElementById('koujiChips');pc.innerHTML='';
-  pc.appendChild(chip('すべて',filterKouji==='all',()=>{filterKouji='all';renderGallery()}));
+  pc.appendChild(chip('すべて',filterKouji==='all',()=>{filterKouji='all';galleryPage=0;renderGallery()}));
   masters.forEach(k=>{
     const count=photos.filter(p=>p.koujiId===k.id).length;
-    if(count)pc.appendChild(chip(`${k.name} (${count})`,filterKouji===k.id,()=>{filterKouji=k.id;renderGallery()}));
+    if(count)pc.appendChild(chip(`${k.name} (${count})`,filterKouji===k.id,()=>{filterKouji=k.id;galleryPage=0;renderGallery()}));
   });
   const unassigned=photos.filter(p=>!p.koujiId||!findKouji(p.koujiId)).length;
-  if(unassigned)pc.appendChild(chip(`未割当 (${unassigned})`,filterKouji==='__unassigned__',()=>{filterKouji='__unassigned__';renderGallery()}));
+  if(unassigned)pc.appendChild(chip(`未割当 (${unassigned})`,filterKouji==='__unassigned__',()=>{filterKouji='__unassigned__';galleryPage=0;renderGallery()}));
   const kc=document.getElementById('koushuChips');kc.innerHTML='';
-  kc.appendChild(chip('すべて',filterKoushu==='all',()=>{filterKoushu='all';renderGallery()}));
-  [...new Set(photos.map(p=>p.koushu).filter(Boolean))].forEach(k=>kc.appendChild(chip(k,filterKoushu===k,()=>{filterKoushu=k;renderGallery()})));
+  kc.appendChild(chip('すべて',filterKoushu==='all',()=>{filterKoushu='all';galleryPage=0;renderGallery()}));
+  [...new Set(photos.map(p=>p.koushu).filter(Boolean))].forEach(k=>kc.appendChild(chip(k,filterKoushu===k,()=>{filterKoushu=k;galleryPage=0;renderGallery()})));
   const dc=document.getElementById('dateChips');dc.innerHTML='';
   [...new Set(photos.map(p=>p.date.slice(0,10)))].sort().reverse().forEach(d=>{
-    dc.appendChild(chip(fmtDay(d),dateFrom===d&&dateTo===d,()=>{dateFrom=d;dateTo=d;renderGallery()}));
+    dc.appendChild(chip(fmtDay(d),dateFrom===d&&dateTo===d,()=>{dateFrom=d;dateTo=d;galleryPage=0;renderGallery()}));
   });
   syncDateInputs();
 }
 function updateZipCount(n){document.getElementById('dlAllBtn').textContent=`写真を書き出す${n?` (${n})`:''}`}
+function clearGalleryImages(){
+  document.querySelectorAll('#photoGrid img').forEach(img=>{img.removeAttribute('src')});
+}
+function renderGalleryPager(total){
+  const pager=document.getElementById('galleryPager'),pages=Math.max(1,Math.ceil(total/GALLERY_PAGE_SIZE));
+  galleryPage=Math.min(Math.max(0,galleryPage),pages-1);
+  const start=galleryPage*GALLERY_PAGE_SIZE,end=Math.min(total,start+GALLERY_PAGE_SIZE);
+  pager.hidden=total<=GALLERY_PAGE_SIZE;
+  document.getElementById('galleryPageStatus').textContent=total?`${start+1}〜${end} / ${total}枚`:'0枚';
+  document.getElementById('galleryPrevPage').disabled=galleryPage===0;
+  document.getElementById('galleryNextPage').disabled=end>=total;
+  return{start,end};
+}
 function renderGallerySelection(){
   const count=gallerySelectedIds.size;
   document.getElementById('gallerySelectMode').textContent=gallerySelectMode?'選択を終了':'写真を選択';
@@ -1709,16 +1733,18 @@ function renderGallery(){
   updateSyncFilterButtons();
   const grid=document.getElementById('photoGrid');
   const list=getFilteredPhotos();
-  grid.innerHTML='';
+  clearGalleryImages();grid.replaceChildren();
   updateZipCount(list.length);
   renderGallerySelection();
   if(!list.length){
     const empty=syncFilter==='error'?'送信できなかった写真はありません':syncFilter==='pending'?'送信待ちの写真はありません':'該当する写真がありません';
-    grid.innerHTML=`<div class="empty-gallery">📷 ${empty}</div>`;detailList=[];return;
+    renderGalleryPager(0);grid.innerHTML=`<div class="empty-gallery">📷 ${empty}</div>`;detailList=[];return;
   }
   detailList=list.slice().reverse();
-  detailList.forEach((p,index)=>{const d=document.createElement('div');d.className='photo-card'+(gallerySelectedIds.has(p.id)?' selected':'');const dt=new Date(p.date);
-    d.innerHTML=`<img class="photo-thumb" src="${p.dataUrl}" loading="lazy"><div class="photo-meta"><div class="photo-type">${esc(p.koushu||'工種なし')}</div><div class="photo-point">${esc(p.sokuten||'測点なし')}</div><div class="photo-date">${fmt(dt)}</div></div>`;
+  const{start,end}=renderGalleryPager(detailList.length);
+  detailList.slice(start,end).forEach((p,pageIndex)=>{const index=start+pageIndex,d=document.createElement('div');d.className='photo-card'+(gallerySelectedIds.has(p.id)?' selected':'');const dt=new Date(p.date);
+    const img=document.createElement('img');img.className='photo-thumb';img.loading='lazy';img.decoding='async';img.alt=`写真 ${index+1}`;img.src=p.dataUrl;d.appendChild(img);
+    const meta=document.createElement('div');meta.className='photo-meta';meta.innerHTML=`<div class="photo-type">${esc(p.koushu||'工種なし')}</div><div class="photo-point">${esc(p.sokuten||'測点なし')}</div><div class="photo-date">${fmt(dt)}</div>`;d.appendChild(meta);
     const number=document.createElement('span');number.className='photo-index';number.textContent=String(index+1);number.setAttribute('aria-label',`写真番号 ${index+1}`);d.appendChild(number);
     const syncState=photoSyncState(p),syncMeta=syncState&&SYNC_STATUS_META[syncState.status];
     if(syncMeta){const badge=document.createElement('span');badge.className=`photo-sync-badge ${syncMeta.className}`;badge.textContent=syncMeta.label;badge.setAttribute('aria-label',`共有状態 ${syncStatusText(syncState)}`);d.appendChild(badge)}
@@ -1726,24 +1752,26 @@ function renderGallery(){
     d.addEventListener('click',()=>gallerySelectMode?toggleGalleryPhoto(p.id):openDetail(p.id));grid.appendChild(d)});
 }
 // フィルター固定UIのイベント（一度だけ）
-document.querySelectorAll('.fmode').forEach(b=>b.addEventListener('click',()=>{syncFilter='all';filterMode=b.dataset.mode;setGalleryActionMessage();renderGallery()}));
-document.getElementById('dateFrom').addEventListener('change',e=>{dateFrom=e.target.value;renderGallery()});
-document.getElementById('dateTo').addEventListener('change',e=>{dateTo=e.target.value;renderGallery()});
-document.getElementById('dateClear').addEventListener('click',()=>{dateFrom='';dateTo='';renderGallery()});
+document.querySelectorAll('.fmode').forEach(b=>b.addEventListener('click',()=>{syncFilter='all';filterMode=b.dataset.mode;galleryPage=0;setGalleryActionMessage();renderGallery()}));
+document.getElementById('dateFrom').addEventListener('change',e=>{dateFrom=e.target.value;galleryPage=0;renderGallery()});
+document.getElementById('dateTo').addEventListener('change',e=>{dateTo=e.target.value;galleryPage=0;renderGallery()});
+document.getElementById('dateClear').addEventListener('click',()=>{dateFrom='';dateTo='';galleryPage=0;renderGallery()});
 document.getElementById('photoToday').addEventListener('click',()=>{
   const today=new Date(),value=`${today.getFullYear()}-${pad(today.getMonth()+1)}-${pad(today.getDate())}`;
-  syncFilter='all';filterMode='date';dateFrom=value;dateTo=value;setGalleryActionMessage();renderGallery();
+  syncFilter='all';filterMode='date';dateFrom=value;dateTo=value;galleryPage=0;setGalleryActionMessage();renderGallery();
 });
-document.getElementById('photoAll').addEventListener('click',()=>{syncFilter='all';filterMode='kouji';filterKouji='all';filterKoushu='all';dateFrom='';dateTo='';setGalleryActionMessage();renderGallery()});
+document.getElementById('photoAll').addEventListener('click',()=>{syncFilter='all';filterMode='kouji';filterKouji='all';filterKoushu='all';dateFrom='';dateTo='';galleryPage=0;setGalleryActionMessage();renderGallery()});
 document.getElementById('gallerySelectMode').addEventListener('click',()=>{gallerySelectMode=!gallerySelectMode;if(!gallerySelectMode)gallerySelectedIds.clear();renderGallery()});
 document.getElementById('gallerySelectAll').addEventListener('click',()=>{getFilteredPhotos().forEach(p=>gallerySelectedIds.add(p.id));renderGallery()});
 document.getElementById('gallerySelectClear').addEventListener('click',()=>{gallerySelectedIds.clear();renderGallery()});
+document.getElementById('galleryPrevPage').addEventListener('click',()=>{if(galleryPage>0){galleryPage--;renderGallery();document.getElementById('photoGrid').scrollTop=0}});
+document.getElementById('galleryNextPage').addEventListener('click',()=>{galleryPage++;renderGallery();document.getElementById('photoGrid').scrollTop=0});
 document.getElementById('photoPending').addEventListener('click',()=>{
-  syncFilter=syncFilter==='pending'?'all':'pending';filterMode='koushu';filterKoushu='all';dateFrom='';dateTo='';
+  syncFilter=syncFilter==='pending'?'all':'pending';filterMode='koushu';filterKoushu='all';dateFrom='';dateTo='';galleryPage=0;
   setGalleryActionMessage(syncFilter==='pending'?'送信待ちの写真を表示しています。送信操作は「設定」→「工事共有」から行えます。':'');renderGallery();
 });
 document.getElementById('photoErrors').addEventListener('click',()=>{
-  syncFilter=syncFilter==='error'?'all':'error';filterMode='koushu';filterKoushu='all';dateFrom='';dateTo='';
+  syncFilter=syncFilter==='error'?'all':'error';filterMode='koushu';filterKoushu='all';dateFrom='';dateTo='';galleryPage=0;
   setGalleryActionMessage(syncFilter==='error'?'送信できなかった写真を表示しています。写真を開くと原因を確認できます。再送は「設定」→「工事共有」から行えます。':'',syncFilter==='error');renderGallery();
 });
 window.addEventListener('aoPIC:sync-status-changed',event=>{
@@ -1781,7 +1809,8 @@ function openDetail(id){
   document.getElementById('detailWarning').style.display=hasBoardMismatch(p)?'block':'none';
   document.getElementById('detailModal').classList.add('open');
 }
-document.getElementById('detailClose').addEventListener('click',()=>document.getElementById('detailModal').classList.remove('open'));
+function closeDetail(){document.getElementById('detailModal').classList.remove('open');document.getElementById('detailImg').removeAttribute('src')}
+document.getElementById('detailClose').addEventListener('click',closeDetail);
 // 写真詳細：左右スワイプで前後の写真へ
 (function(){
   const img=document.getElementById('detailImg');let dsx=0,dsy=0;
@@ -1802,7 +1831,7 @@ document.getElementById('detailShare').addEventListener('click',async()=>{
   await shareFiles([file],p.dataUrl,buildFilename(p));
 });
 document.getElementById('detailDel').addEventListener('click',async()=>{if(!confirm('この写真を削除しますか？'))return;await dbDelete(detailId);photos=await dbGetAll();updateCount();document.getElementById('detailModal').classList.remove('open');renderGallery()});
-document.getElementById('detailModal').addEventListener('click',e=>{if(e.target===e.currentTarget)document.getElementById('detailModal').classList.remove('open')});
+document.getElementById('detailModal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeDetail()});
 
 // ════════ 写真の分類編集 ════════
 let editPhotoData={koujiId:'',koushu:'',shubetsu:'',saibetsu:'',sokuten:'',tekiyo:''},editingId=null,editingIds=[],ledgerTouched=false,editingLedgerManual=false;
